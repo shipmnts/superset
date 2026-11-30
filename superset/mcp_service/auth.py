@@ -28,6 +28,7 @@ The RBAC enforcement mirrors Flask-AppBuilder's @protect() decorator,
 ensuring MCP tools respect the same permission model as the REST API.
 """
 
+import hmac
 import logging
 from contextlib import AbstractContextManager
 from typing import Any, Callable, TYPE_CHECKING, TypeVar
@@ -173,6 +174,96 @@ def load_user_with_relationships(
     return query.first()
 
 
+def resolve_trusted_header_user() -> User | None:
+    """
+    Resolve the MCP caller's identity from trusted reverse-proxy headers.
+
+    ``superset-mcp`` has no network path of its own to the outside world:
+    the only route in is through Octelium, which authenticates the human
+    and forwards two plain (unsigned) headers — the caller's email and a
+    shared secret proving the request actually came through Octelium and
+    not directly against the pod. Both are checked here before anything
+    is trusted.
+
+    Controlled by ``MCP_TRUSTED_HEADER_AUTH_ENABLED`` (default False).
+    Returns ``None`` — not an exception — whenever this mechanism does not
+    apply (disabled, or the shared secret is absent/wrong), so callers fall
+    through unchanged to the existing ``MCP_DEV_USERNAME``/JWT path. Once
+    the shared secret has matched, though, identity resolution is
+    considered to have started: a missing or unknown email raises
+    ``ValueError`` instead of returning ``None``, so the caller denies the
+    request rather than silently falling back to a different user.
+
+    Returns:
+        The resolved User with roles/groups eagerly loaded, or None if
+        this mechanism isn't enabled/applicable for the current request.
+
+    Raises:
+        ValueError: The shared secret matched but the caller's identity
+            could not be resolved (missing header or unknown email).
+    """
+    from flask import current_app
+
+    if not current_app.config.get("MCP_TRUSTED_HEADER_AUTH_ENABLED", False):
+        return None
+
+    expected_secret = current_app.config.get("MCP_TRUSTED_PROXY_SECRET")
+    if not expected_secret:
+        logger.error(
+            "MCP_TRUSTED_HEADER_AUTH_ENABLED is True but "
+            "MCP_TRUSTED_PROXY_SECRET is not configured; refusing to trust "
+            "identity headers from any caller."
+        )
+        return None
+
+    from fastmcp.server.dependencies import get_http_headers
+
+    # get_http_headers() returns header names lowercased.
+    headers = get_http_headers()
+    provided_secret = headers.get("x-mcp-gateway-secret")
+    if not provided_secret or not hmac.compare_digest(
+        provided_secret, expected_secret
+    ):
+        return None
+
+    email = headers.get("x-user-email")
+    if not email:
+        raise ValueError(
+            "MCP_TRUSTED_HEADER_AUTH_ENABLED is on and the gateway secret "
+            "matched, but the request carried no X-User-Email header."
+        )
+
+    # Case-insensitive match: SSO-provisioned and manually-created Superset
+    # accounts commonly differ in email casing, and an exact match would
+    # otherwise lock out real users. This queries directly rather than
+    # going through load_user_with_relationships(), which does an exact
+    # match other callers rely on.
+    normalized_email = email.strip().lower()
+
+    from sqlalchemy import func
+    from sqlalchemy.orm import joinedload
+
+    from superset.extensions import db
+
+    user = (
+        db.session.query(User)
+        .options(
+            joinedload(User.roles),
+            joinedload(User.groups).joinedload(Group.roles),
+        )
+        .filter(func.lower(User.email) == normalized_email)
+        .first()
+    )
+
+    if not user:
+        raise ValueError(
+            f"No Superset user found for trusted-header email "
+            f"'{normalized_email}'."
+        )
+
+    return user
+
+
 def get_user_from_request() -> User:
     """
     Get the current user for the MCP tool request.
@@ -291,16 +382,60 @@ def _setup_user_context() -> User | None:
     Returns:
         User object with roles and groups loaded, or None if no Flask context
     """
+    from flask import has_request_context
+
+    from sqlalchemy.exc import OperationalError
+
+    # Octelium trusted-header identity, if configured, takes priority over
+    # everything below. This must run first, inside this function: it is
+    # the only point that is simultaneously (a) inside the fresh per-call
+    # app context mcp_auth_hook() pushes and (b) ahead of the g.pop() below.
+    # Setting g.user any earlier (e.g. in mcp_auth_hook itself) would set it
+    # on the wrong, shared, long-lived context. See
+    # resolve_trusted_header_user() for the trust logic.
+    for attempt in range(2):
+        try:
+            trusted_user = resolve_trusted_header_user()
+            break
+        except OperationalError as e:
+            if attempt == 0:
+                logger.warning(
+                    "Stale DB connection during trusted-header user "
+                    "resolution (attempt 1), resetting session and "
+                    "retrying: %s",
+                    e,
+                )
+                _cleanup_session_on_error()
+                continue
+            logger.error(
+                "DB connection failed on retry during trusted-header user "
+                "resolution: %s",
+                e,
+            )
+            _cleanup_session_on_error()
+            raise
+        except ValueError as e:
+            logger.error(
+                "MCP trusted-header user resolution failed, denying "
+                "request: %s",
+                e,
+            )
+            if has_request_context():
+                g.pop("user", None)
+            raise
+    else:
+        trusted_user = None  # pragma: no cover - loop always breaks/raises
+
+    if trusted_user is not None:
+        g.user = trusted_user
+        return trusted_user
+
     # Clear stale g.user to prevent user impersonation across
     # tool calls when no per-request middleware refreshes it.
     # Only clear in app-context-only mode; preserve g.user when
     # a request context is active (external middleware set it).
-    from flask import has_request_context
-
     if not has_request_context():
         g.pop("user", None)
-
-    from sqlalchemy.exc import OperationalError
 
     user = None  # Ensure defined before loop in case of unexpected exit
 

@@ -81,11 +81,28 @@ SQLLAB_CTAS_NO_LIMIT = True
 SUPERSET_DASHBOARD_POSITION_DATA_LIMIT = 85535
 
 # ------------------ MCP service (AI integration) ---------------------
-# Consumed by the `superset-mcp` deployment (`superset mcp run`, port 5008).
-# Dev-mode auth: every MCP request acts as this one Superset user, so the
-# service is ClusterIP-only (reach it via kubectl port-forward, no ingress).
-# No 'admin' default on prod: set MCP_DEV_USERNAME in superset-secret to a
-# dedicated user whose role limits what MCP clients can see and change.
+# Consumed by the `superset-mcp` deployment (`superset mcp run`, port 5008),
+# now isolated in its own `superset-mcp` namespace (see
+# deployment/production/superset-mcp-deployment.yaml).
+#
+# Per-user identity via Octelium: once the Octelium Service for production
+# (~/Shipments/deployment/octelium/prod/services/) is live and injecting
+# X-User-Email + X-MCP-Gateway-Secret, set MCP_TRUSTED_HEADER_AUTH_ENABLED=true
+# and MCP_TRUSTED_PROXY_SECRET in the environment, then remove
+# MCP_DEV_USERNAME below. See
+# superset/mcp_service/auth.py::resolve_trusted_header_user and
+# docs/superpowers/specs/2026-10-29-mcp-per-user-auth-design.md. Do not
+# enable this in production before it has been verified in staging.
+MCP_TRUSTED_HEADER_AUTH_ENABLED = (
+    os.getenv('MCP_TRUSTED_HEADER_AUTH_ENABLED', 'false').lower() == 'true'
+)
+MCP_TRUSTED_PROXY_SECRET = os.getenv('MCP_TRUSTED_PROXY_SECRET')
+
+# Dev-mode fallback — every MCP request acts as this one Superset user, so
+# the service is ClusterIP-only. No 'admin' default on prod: set
+# MCP_DEV_USERNAME in superset-secret to a dedicated user whose role limits
+# what MCP clients can see and change. Remove once the trusted-header path
+# above is verified working here.
 MCP_DEV_USERNAME = os.getenv('MCP_DEV_USERNAME')
 # ------------------ Embedded Configurations --------------------
 

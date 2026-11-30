@@ -1,0 +1,89 @@
+# ---------------- MCP service (AI integration) — isolated ----------------
+# Moved out of `default` (see deployment/staging/superset-deployment.yaml)
+# into its own namespace, with a NetworkPolicy restricting ingress to
+# Octelium's VPC subnet. Octelium is intended to be the ONLY network path
+# in — see docs/superpowers/specs/2026-10-29-mcp-per-user-auth-design.md
+# and the matching Service in
+# ~/Shipments/deployment/octelium/nonprod/services/.
+#
+# Before applying: the `superset-secret` Secret referenced below must
+# exist in the `superset-mcp` namespace too (it is not committed to this
+# repo — recreate/copy it the same way it's provisioned in `default`).
+# Also set MCP_TRUSTED_HEADER_AUTH_ENABLED / MCP_TRUSTED_PROXY_SECRET in
+# deployment/staging/superset-config.py once the Octelium Service is live.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: superset-mcp
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: superset-mcp
+  namespace: superset-mcp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: superset-mcp
+  template:
+    metadata:
+      labels:
+        app: superset-mcp
+    spec:
+      imagePullSecrets:
+        - name: acr-pull
+      containers:
+        - name: superset-mcp
+          image: shipmnts.azurecr.io/shipmnts/superset:__tag__
+          command: ["superset"]
+          args: ["mcp", "run", "--host", "0.0.0.0", "--port", "5008"]
+          ports:
+            - containerPort: 5008
+          envFrom:
+            - secretRef:
+                name: superset-secret
+          imagePullPolicy: "Always"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: superset-mcp-service
+  namespace: superset-mcp
+spec:
+  type: ClusterIP
+  selector:
+    app: superset-mcp
+  ports:
+    - name: mcp
+      port: 80
+      targetPort: 5008
+---
+# Defense in depth: restricts which source IPs may reach the MCP pods at
+# all, independent of whatever Service/Ingress fronts them. Requires
+# NetworkPolicy enforcement on the cluster (GKE Dataplane V2, default on
+# newer clusters — verify before relying on this).
+#
+# OPEN QUESTION (see chat): Octelium's existing GKE integration
+# (~/Shipments/deployment/octelium/cloud/gke/) reaches cluster API servers
+# from an external VM in the same VPC, not from an in-cluster connector
+# pod. Terraform (terraform/gcp/modules/network/main.tf) shows that VM's
+# subnet IS included in the VPC's pod-reachable firewall rule, so the CIDR
+# below should be var.octelium_subnet_cidr for THIS environment's network
+# module — confirm with the person who applied that terraform before
+# relying on it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: superset-mcp-allow-octelium-only
+  namespace: superset-mcp
+spec:
+  podSelector:
+    matchLabels:
+      app: superset-mcp
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: <FILL_IN_OCTELIUM_NONPROD_SUBNET_CIDR>

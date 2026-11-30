@@ -62,6 +62,20 @@ MCP_RBAC_ENABLED = True
 #   MCP_DISABLED_TOOLS = {"extensions.myorg.myext.some_tool"}
 MCP_DISABLED_TOOLS: set[str] = set()
 
+# MCP trusted-header auth (Octelium) - when True,
+# auth.py::resolve_trusted_header_user() trusts an X-User-Email header from
+# a reverse proxy, provided the request also carries a matching
+# MCP_TRUSTED_PROXY_SECRET. This is a separate, simpler trust mechanism
+# from the JWT path below: it exists because Octelium forwards plain
+# headers rather than minting a verifiable JWT. Off by default; turn on
+# only once that proxy is the sole network path to this service.
+MCP_TRUSTED_HEADER_AUTH_ENABLED = False
+
+# Shared secret the trusted reverse proxy must send in the
+# X-MCP-Gateway-Secret header. Required (and compared with constant-time
+# equality) whenever MCP_TRUSTED_HEADER_AUTH_ENABLED is True.
+MCP_TRUSTED_PROXY_SECRET: Optional[str] = None
+
 # MCP JWT Debug Errors - controls server-side JWT debug logging.
 # When False (default), uses the default JWTVerifier with minimal logging.
 # When True, uses DetailedJWTVerifier with tiered logging:
@@ -397,6 +411,8 @@ def get_mcp_config(app_config: Dict[str, Any] | None = None) -> Dict[str, Any]:
         "MCP_DEBUG": MCP_DEBUG,
         "MCP_RBAC_ENABLED": MCP_RBAC_ENABLED,
         "MCP_DISABLED_TOOLS": set(MCP_DISABLED_TOOLS),
+        "MCP_TRUSTED_HEADER_AUTH_ENABLED": MCP_TRUSTED_HEADER_AUTH_ENABLED,
+        "MCP_TRUSTED_PROXY_SECRET": MCP_TRUSTED_PROXY_SECRET,
         **MCP_SESSION_CONFIG,
         **MCP_CSRF_CONFIG,
     }

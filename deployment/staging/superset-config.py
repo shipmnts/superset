@@ -79,15 +79,27 @@ SQLLAB_CTAS_NO_LIMIT = True
 SUPERSET_DASHBOARD_POSITION_DATA_LIMIT = 85535
 
 # ------------------ MCP service (AI integration) ---------------------
-# Consumed by the `superset mcp run` process (separate container in the
-# staging deployment, port 5008). Lets MCP clients (Claude, ChatGPT, ...)
-# explore datasets, run SQL, build charts/dashboards.
+# Consumed by the `superset mcp run` process, now isolated in its own
+# `superset-mcp` namespace (see deployment/staging/superset-mcp-deployment.yaml).
+# Lets MCP clients (Claude, ChatGPT, ...) explore datasets, run SQL, build
+# charts/dashboards.
 #
-# REVIEW NOTE (senior dev): dev-mode auth — every MCP request acts as this
-# single Superset user. Acceptable only if the /mcp route is NOT publicly
-# reachable on staging. If staging is internet-exposed, switch to JWT:
-#   MCP_AUTH_ENABLED = True   (+ JWT issuer/audience/secret per
-#   superset/mcp_service/PRODUCTION.md) and remove MCP_DEV_USERNAME.
+# Per-user identity via Octelium: once the Octelium Service for staging
+# (~/Shipments/deployment/octelium/nonprod/services/) is live and injecting
+# X-User-Email + X-MCP-Gateway-Secret, set MCP_TRUSTED_HEADER_AUTH_ENABLED=true
+# and MCP_TRUSTED_PROXY_SECRET in the environment, then remove
+# MCP_DEV_USERNAME below. See
+# superset/mcp_service/auth.py::resolve_trusted_header_user and
+# docs/superpowers/specs/2026-10-29-mcp-per-user-auth-design.md.
+MCP_TRUSTED_HEADER_AUTH_ENABLED = (
+    os.getenv('MCP_TRUSTED_HEADER_AUTH_ENABLED', 'false').lower() == 'true'
+)
+MCP_TRUSTED_PROXY_SECRET = os.getenv('MCP_TRUSTED_PROXY_SECRET')
+
+# Dev-mode fallback — every MCP request acts as this single Superset user.
+# Only reached when MCP_TRUSTED_HEADER_AUTH_ENABLED is False or its secret
+# doesn't match. Remove once the trusted-header path above is verified
+# working here (rollout order: staging first, then production).
 MCP_DEV_USERNAME = os.getenv('MCP_DEV_USERNAME', 'admin')
 # ------------------ Embedded Configurations --------------------
 
