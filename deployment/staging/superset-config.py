@@ -55,9 +55,8 @@ SQLALCHEMY_ENGINE_OPTIONS = {
 
 #---------------DEBUGGING--------------------
 
-DEBUG=True
-LOG_LEVEL = 'DEBUG'
-
+DEBUG = False
+LOG_LEVEL = 'INFO'
 #----------------- Feature Flags ------------------
 FEATURE_FLAGS = {
     "ALERT_REPORTS": True,
@@ -101,6 +100,9 @@ ENABLE_PROXY_FIX = True
 TALISMAN_ENABLED = False # since we our using embedded sdk, so we dont this option to embedded dashboard access.
 OVERRIDE_HTTP_HEADERS = { "Content-Security-Policy": f"frame-ancestors {FRONTEND_URL} {MOBILE_DASHBOARD_URL} " } 
 GUEST_TOKEN_JWT_EXP_SECONDS = 1800
+# Signs embedded-dashboard guest tokens. Required: without it Superset falls back to its
+# public default secret, and anyone could mint guest tokens.
+GUEST_TOKEN_JWT_SECRET = os.environ['GUEST_TOKEN_JWT_SECRET']
 GUEST_ROLE_NAME = "Gamma"
 WTF_CSRF_ENABLED = True
 WTF_CSRF_TIME_LIMIT = 60 * 60 * 24 * 7
