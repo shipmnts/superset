@@ -27,6 +27,21 @@ spec:
             - name: SERVER_WORKER_AMOUNT
               value: "4"
           imagePullPolicy: "Always"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 1536Mi
+            limits:
+              cpu: "2"
+              memory: 3Gi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8088
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
 ---
 apiVersion: v1
 kind: Service
@@ -78,6 +93,13 @@ spec:
             - secretRef:
                 name: superset-secret
           imagePullPolicy: "Always"
+          resources:
+            requests:
+              cpu: 50m
+              memory: 256Mi
+            limits:
+              cpu: 200m
+              memory: 512Mi
 ---
 apiVersion: v1
 kind: Service
