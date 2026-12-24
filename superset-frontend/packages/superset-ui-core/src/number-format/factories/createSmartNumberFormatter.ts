@@ -27,6 +27,28 @@ const siFormatter = locale.format(`.3~s`);
 const float2PointFormatter = locale.format(`.2~f`);
 const float4PointFormatter = locale.format(`.4~f`);
 
+function formatValue(value: number) {
+  if (value === 0) {
+    return '0';
+  }
+  const absoluteValue = Math.abs(value);
+  if (absoluteValue >= 1000) {
+    // Normal human being are more familiar
+    // with billion (B) that giga (G)
+    return siFormatter(value).replace('G', 'B');
+  }
+  if (absoluteValue >= 1) {
+    return float2PointFormatter(value);
+  }
+  if (absoluteValue >= 0.001) {
+    return float4PointFormatter(value);
+  }
+  if (absoluteValue > 0.000001) {
+    return `${siFormatter(value * 1000000)}µ`;
+  }
+  return siFormatter(value);
+}
+
 function formatIndianNumber(value: number): string {
   if (value === 0) return '0';
 
@@ -53,28 +75,6 @@ function formatIndianNumber(value: number): string {
   return `${sign}${format(absValue / 1_00_00_000)}Cr`;
 }
 
-function formatValue(value: number) {
-  if (value === 0) {
-    return '0';
-  }
-  const absoluteValue = Math.abs(value);
-  if (absoluteValue >= 1000) {
-    // Normal human being are more familiar
-    // with billion (B) that giga (G)
-    return siFormatter(value).replace('G', 'B');
-  }
-  if (absoluteValue >= 1) {
-    return float2PointFormatter(value);
-  }
-  if (absoluteValue >= 0.001) {
-    return float4PointFormatter(value);
-  }
-  if (absoluteValue > 0.000001) {
-    return `${siFormatter(value * 1000000)}µ`;
-  }
-  return siFormatter(value);
-}
-
 export default function createSmartNumberFormatter(
   config: {
     description?: string;
@@ -87,7 +87,8 @@ export default function createSmartNumberFormatter(
   const getSign = signed ? (value: number) => (value > 0 ? '+' : '') : () => '';
   const urlParams = new URLSearchParams(window.location.search);
   const existingParams = Object.fromEntries(urlParams.entries());
-  const isIndiaCountryTenant = existingParams?.tenant_country === 'IN';
+  const tenantCountry = existingParams?.tenant_country;
+  const isIndiaCountryTenant = !tenantCountry || tenantCountry === 'IN';
 
   return new NumberFormatter({
     description,
